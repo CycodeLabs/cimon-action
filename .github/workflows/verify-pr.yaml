@@ -16,6 +16,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  unit-tests:
+    # The unit tests of src/ (npm test), on the Node.js version the action
+    # runs on (action.yml: node24).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@8e5e7e5ab8b370d6c329ec480221332ada57f0ab # v3.5.2
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
   verify-attest-windows:
     # Validates the cross-platform attestation path on Windows. Uses the
     # same `./attest` action the customer would use on a GHES self-hosted

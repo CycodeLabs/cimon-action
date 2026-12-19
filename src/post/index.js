@@ -11,6 +11,7 @@ import {
     writeSBOMSummary,
 } from './sbom-summary.js';
 import { stopBinary } from './stop-binary.js';
+import { StopOutput, formatBytes } from './stop-output.js';
 
 function getActionConfig() {
     return {
@@ -61,16 +62,22 @@ async function run(config) {
     };
 
     // Capture stdout/stderr to parse SBOM entries from the stop output.
-    let stopOutput = '';
+    // exec still echoes all of it to the job log (silent: false). StopOutput
+    // streams it to a file for the agent-log artifact and keeps in memory
+    // only the lines the SBOM parsers read: at debug level the agent can
+    // print more than fits in one string (see stop-output.js).
+    const stopOutput = new StopOutput({
+        logRoot: process.env.RUNNER_TEMP || os.tmpdir(),
+    });
     const options = {
         env,
         silent: false,
         listeners: {
             stdout: (data) => {
-                stopOutput += data.toString();
+                stopOutput.append(data);
             },
             stderr: (data) => {
-                stopOutput += data.toString();
+                stopOutput.append(data);
             },
         },
         ignoreReturnCode: true,
@@ -79,23 +86,42 @@ async function run(config) {
     var retval;
     const sudo = !isWindows && (await sudoExists());
 
-    if (sudo) {
-        retval = await exec.exec(
-            'sudo',
-            ['-E', cimonPath, 'agent', 'stop'],
-            options
+    try {
+        if (sudo) {
+            retval = await exec.exec(
+                'sudo',
+                ['-E', cimonPath, 'agent', 'stop'],
+                options
+            );
+        } else {
+            retval = await exec.exec(cimonPath, ['agent', 'stop'], options);
+        }
+    } catch (error) {
+        stopOutput.discard();
+        throw error;
+    }
+    stopOutput.end();
+
+    if (stopOutput.droppedLines > 0) {
+        core.warning(
+            `Cimon: \`cimon agent stop\` printed ${formatBytes(stopOutput.totalBytes)}. ` +
+                `${stopOutput.droppedLines} of its SBOM lines (${stopOutput.droppedChars} characters) ` +
+                'did not fit in memory and were left out, so the SBOM summary, ' +
+                'diagnosis and SBOM artifact may be incomplete. ' +
+                (stopOutput.logError
+                    ? 'The full output is in the job log above.'
+                    : `The full output is in the ${agentLogArtifactName()} artifact.`)
         );
-    } else {
-        retval = await exec.exec(cimonPath, ['agent', 'stop'], options);
     }
 
     // Parse SBOM entries from the stop output (always, for upload and summary).
-    const sbomEntries = parseSBOMEntries(stopOutput);
+    const sbomOutput = stopOutput.text;
+    const sbomEntries = parseSBOMEntries(sbomOutput);
     // The Windows agent explains a job without SBOMs, and linker runs it
     // could not follow, in its diagnosis.
-    const diagnosis = parseSBOMDiagnosis(stopOutput);
+    const diagnosis = parseSBOMDiagnosis(sbomOutput);
     const sbomEnabled =
-        isSBOMEnabled(stopOutput) ||
+        isSBOMEnabled(sbomOutput) ||
         (diagnosis !== null && !diagnosis.hint.startsWith('SBOM generation is off'));
     if (diagnosis && diagnosis.hint) {
         core.warning(`Cimon SBOM: ${diagnosis.hint}`);
@@ -112,13 +138,17 @@ async function run(config) {
 
     // Keep the agent's output as an artifact when the Windows agent explains
     // a problem, or at debug level, so that one file carries what a report
-    // of the problem needs.
+    // of the problem needs; and when SBOM lines were left out above, which
+    // the warning says the artifact holds.
     if (
         (diagnosis && diagnosis.hint) ||
         config.cimon.logLevel == 'debug' ||
-        config.cimon.logLevel == 'trace'
+        config.cimon.logLevel == 'trace' ||
+        stopOutput.droppedLines > 0
     ) {
         await uploadAgentLog(stopOutput);
+    } else {
+        stopOutput.discard();
     }
 
     if (retval !== 0) {
@@ -200,20 +230,29 @@ async function uploadSBOMArtifacts(sbomEntries, artifactName) {
     }
 }
 
+// One per job: a workflow run's artifacts need distinct names.
+function agentLogArtifactName() {
+    return process.env.GITHUB_JOB ? `cimon-agent-log-${process.env.GITHUB_JOB}` : 'cimon-agent-log';
+}
+
 /**
  * Uploads the output of `cimon agent stop`, which carries the agent's log,
- * as the cimon-agent-log-<job> artifact. Best-effort.
+ * as the cimon-agent-log-<job> artifact. StopOutput has already written it
+ * to its log file. Best-effort.
  */
 async function uploadAgentLog(stopOutput) {
-    if (!stopOutput) return;
+    if (stopOutput.totalBytes === 0) {
+        stopOutput.discard();
+        return;
+    }
     try {
-        const dir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'cimon-agent-log-'));
-        const file = path.join(dir, 'cimon-agent.log');
-        fs.writeFileSync(file, stopOutput);
+        // The file is incomplete, or missing, if creating or writing it failed.
+        if (stopOutput.logError) throw stopOutput.logError;
         const artifact = new DefaultArtifactClient();
-        // One per job: a workflow run's artifacts need distinct names.
-        const name = process.env.GITHUB_JOB ? `cimon-agent-log-${process.env.GITHUB_JOB}` : 'cimon-agent-log';
-        const { id } = await artifact.uploadArtifact(name, [file], dir, { retentionDays: 30 });
+        const name = agentLogArtifactName();
+        const { id } = await artifact.uploadArtifact(name, [stopOutput.logFile], stopOutput.logDir, {
+            retentionDays: 30,
+        });
         core.info(`Cimon: uploaded the agent's log as the ${name} artifact (id=${id})`);
     } catch (err) {
         core.warning(`Cimon: uploading the agent's log failed (non-fatal): ${err.message}`);

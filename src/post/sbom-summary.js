@@ -5,6 +5,20 @@
  */
 
 /**
+ * Every string that parseSBOMEntries, parseSBOMDiagnosis and isSBOMEnabled
+ * look for in the stop output. None contains a newline, so a line that
+ * contains none of them cannot change what those parsers return: the post
+ * step keeps only lines with one of these in memory (see stop-output.js).
+ * Add a marker here whenever a parser starts looking for a new one.
+ */
+export const SBOM_MARKERS = [
+    '"SBOM files written"',
+    '"SBOM diagnosis',
+    '"SBOM generation"',
+    'CIMON_SBOM_ENABLED',
+];
+
+/**
  * Parses SBOM file entries from cimon agent stop output.
  * Each JSON log line that contains `"SBOM files written"` is expected
  * to carry `cyclonedx` and/or `spdx` path fields, and optionally

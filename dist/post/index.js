@@ -127732,8 +127732,10 @@ __nccwpck_require__.a(__webpack_module__, async (__webpack_handle_async_dependen
 /* harmony import */ var os__WEBPACK_IMPORTED_MODULE_3__ = __nccwpck_require__(22037);
 /* harmony import */ var path__WEBPACK_IMPORTED_MODULE_4__ = __nccwpck_require__(71017);
 /* harmony import */ var _actions_artifact__WEBPACK_IMPORTED_MODULE_5__ = __nccwpck_require__(79450);
-/* harmony import */ var _sbom_summary_js__WEBPACK_IMPORTED_MODULE_7__ = __nccwpck_require__(29021);
-/* harmony import */ var _stop_binary_js__WEBPACK_IMPORTED_MODULE_6__ = __nccwpck_require__(91661);
+/* harmony import */ var _sbom_summary_js__WEBPACK_IMPORTED_MODULE_8__ = __nccwpck_require__(29021);
+/* harmony import */ var _stop_binary_js__WEBPACK_IMPORTED_MODULE_7__ = __nccwpck_require__(91661);
+/* harmony import */ var _stop_output_js__WEBPACK_IMPORTED_MODULE_6__ = __nccwpck_require__(87806);
+
 
 
 
@@ -127778,7 +127780,7 @@ async function run(config) {
     // Stop with the same binary the main step started, and never install
     // another release here: see stop-binary.js.
     const savedPath = _actions_core__WEBPACK_IMPORTED_MODULE_0__.getState('release-path');
-    const binary = (0,_stop_binary_js__WEBPACK_IMPORTED_MODULE_6__/* .stopBinary */ .X)(savedPath, fs__WEBPACK_IMPORTED_MODULE_2__.existsSync);
+    const binary = (0,_stop_binary_js__WEBPACK_IMPORTED_MODULE_7__/* .stopBinary */ .X)(savedPath, fs__WEBPACK_IMPORTED_MODULE_2__.existsSync);
     if (binary.skip) {
         _actions_core__WEBPACK_IMPORTED_MODULE_0__.info(binary.skip);
         return;
@@ -127792,16 +127794,22 @@ async function run(config) {
     };
 
     // Capture stdout/stderr to parse SBOM entries from the stop output.
-    let stopOutput = '';
+    // exec still echoes all of it to the job log (silent: false). StopOutput
+    // streams it to a file for the agent-log artifact and keeps in memory
+    // only the lines the SBOM parsers read: at debug level the agent can
+    // print more than fits in one string (see stop-output.js).
+    const stopOutput = new _stop_output_js__WEBPACK_IMPORTED_MODULE_6__/* .StopOutput */ .v1({
+        logRoot: process.env.RUNNER_TEMP || os__WEBPACK_IMPORTED_MODULE_3__.tmpdir(),
+    });
     const options = {
         env,
         silent: false,
         listeners: {
             stdout: (data) => {
-                stopOutput += data.toString();
+                stopOutput.append(data);
             },
             stderr: (data) => {
-                stopOutput += data.toString();
+                stopOutput.append(data);
             },
         },
         ignoreReturnCode: true,
@@ -127810,23 +127818,42 @@ async function run(config) {
     var retval;
     const sudo = !isWindows && (await sudoExists());
 
-    if (sudo) {
-        retval = await _actions_exec__WEBPACK_IMPORTED_MODULE_1__.exec(
-            'sudo',
-            ['-E', cimonPath, 'agent', 'stop'],
-            options
+    try {
+        if (sudo) {
+            retval = await _actions_exec__WEBPACK_IMPORTED_MODULE_1__.exec(
+                'sudo',
+                ['-E', cimonPath, 'agent', 'stop'],
+                options
+            );
+        } else {
+            retval = await _actions_exec__WEBPACK_IMPORTED_MODULE_1__.exec(cimonPath, ['agent', 'stop'], options);
+        }
+    } catch (error) {
+        stopOutput.discard();
+        throw error;
+    }
+    stopOutput.end();
+
+    if (stopOutput.droppedLines > 0) {
+        _actions_core__WEBPACK_IMPORTED_MODULE_0__.warning(
+            `Cimon: \`cimon agent stop\` printed ${(0,_stop_output_js__WEBPACK_IMPORTED_MODULE_6__/* .formatBytes */ .td)(stopOutput.totalBytes)}. ` +
+                `${stopOutput.droppedLines} of its SBOM lines (${stopOutput.droppedChars} characters) ` +
+                'did not fit in memory and were left out, so the SBOM summary, ' +
+                'diagnosis and SBOM artifact may be incomplete. ' +
+                (stopOutput.logError
+                    ? 'The full output is in the job log above.'
+                    : `The full output is in the ${agentLogArtifactName()} artifact.`)
         );
-    } else {
-        retval = await _actions_exec__WEBPACK_IMPORTED_MODULE_1__.exec(cimonPath, ['agent', 'stop'], options);
     }
 
     // Parse SBOM entries from the stop output (always, for upload and summary).
-    const sbomEntries = (0,_sbom_summary_js__WEBPACK_IMPORTED_MODULE_7__/* .parseSBOMEntries */ .ws)(stopOutput);
+    const sbomOutput = stopOutput.text;
+    const sbomEntries = (0,_sbom_summary_js__WEBPACK_IMPORTED_MODULE_8__/* .parseSBOMEntries */ .ws)(sbomOutput);
     // The Windows agent explains a job without SBOMs, and linker runs it
     // could not follow, in its diagnosis.
-    const diagnosis = (0,_sbom_summary_js__WEBPACK_IMPORTED_MODULE_7__/* .parseSBOMDiagnosis */ .Ny)(stopOutput);
+    const diagnosis = (0,_sbom_summary_js__WEBPACK_IMPORTED_MODULE_8__/* .parseSBOMDiagnosis */ .Ny)(sbomOutput);
     const sbomEnabled =
-        (0,_sbom_summary_js__WEBPACK_IMPORTED_MODULE_7__/* .isSBOMEnabled */ .iE)(stopOutput) ||
+        (0,_sbom_summary_js__WEBPACK_IMPORTED_MODULE_8__/* .isSBOMEnabled */ .iE)(sbomOutput) ||
         (diagnosis !== null && !diagnosis.hint.startsWith('SBOM generation is off'));
     if (diagnosis && diagnosis.hint) {
         _actions_core__WEBPACK_IMPORTED_MODULE_0__.warning(`Cimon SBOM: ${diagnosis.hint}`);
@@ -127835,7 +127862,7 @@ async function run(config) {
     // Display SBOM summary in job summary.
     const reportJobSummary = _actions_core__WEBPACK_IMPORTED_MODULE_0__.getBooleanInput('report-job-summary');
     if (reportJobSummary) {
-        await (0,_sbom_summary_js__WEBPACK_IMPORTED_MODULE_7__/* .writeSBOMSummary */ .kq)(_actions_core__WEBPACK_IMPORTED_MODULE_0__, sbomEntries, { sbomEnabled, diagnosis });
+        await (0,_sbom_summary_js__WEBPACK_IMPORTED_MODULE_8__/* .writeSBOMSummary */ .kq)(_actions_core__WEBPACK_IMPORTED_MODULE_0__, sbomEntries, { sbomEnabled, diagnosis });
     }
 
     // Upload SBOM files as artifacts (best-effort, never fails the workflow).
@@ -127843,13 +127870,17 @@ async function run(config) {
 
     // Keep the agent's output as an artifact when the Windows agent explains
     // a problem, or at debug level, so that one file carries what a report
-    // of the problem needs.
+    // of the problem needs; and when SBOM lines were left out above, which
+    // the warning says the artifact holds.
     if (
         (diagnosis && diagnosis.hint) ||
         config.cimon.logLevel == 'debug' ||
-        config.cimon.logLevel == 'trace'
+        config.cimon.logLevel == 'trace' ||
+        stopOutput.droppedLines > 0
     ) {
         await uploadAgentLog(stopOutput);
+    } else {
+        stopOutput.discard();
     }
 
     if (retval !== 0) {
@@ -127931,20 +127962,29 @@ async function uploadSBOMArtifacts(sbomEntries, artifactName) {
     }
 }
 
+// One per job: a workflow run's artifacts need distinct names.
+function agentLogArtifactName() {
+    return process.env.GITHUB_JOB ? `cimon-agent-log-${process.env.GITHUB_JOB}` : 'cimon-agent-log';
+}
+
 /**
  * Uploads the output of `cimon agent stop`, which carries the agent's log,
- * as the cimon-agent-log-<job> artifact. Best-effort.
+ * as the cimon-agent-log-<job> artifact. StopOutput has already written it
+ * to its log file. Best-effort.
  */
 async function uploadAgentLog(stopOutput) {
-    if (!stopOutput) return;
+    if (stopOutput.totalBytes === 0) {
+        stopOutput.discard();
+        return;
+    }
     try {
-        const dir = fs__WEBPACK_IMPORTED_MODULE_2__.mkdtempSync(path__WEBPACK_IMPORTED_MODULE_4__.join(process.env.RUNNER_TEMP || os__WEBPACK_IMPORTED_MODULE_3__.tmpdir(), 'cimon-agent-log-'));
-        const file = path__WEBPACK_IMPORTED_MODULE_4__.join(dir, 'cimon-agent.log');
-        fs__WEBPACK_IMPORTED_MODULE_2__.writeFileSync(file, stopOutput);
+        // The file is incomplete, or missing, if creating or writing it failed.
+        if (stopOutput.logError) throw stopOutput.logError;
         const artifact = new _actions_artifact__WEBPACK_IMPORTED_MODULE_5__.DefaultArtifactClient();
-        // One per job: a workflow run's artifacts need distinct names.
-        const name = process.env.GITHUB_JOB ? `cimon-agent-log-${process.env.GITHUB_JOB}` : 'cimon-agent-log';
-        const { id } = await artifact.uploadArtifact(name, [file], dir, { retentionDays: 30 });
+        const name = agentLogArtifactName();
+        const { id } = await artifact.uploadArtifact(name, [stopOutput.logFile], stopOutput.logDir, {
+            retentionDays: 30,
+        });
         _actions_core__WEBPACK_IMPORTED_MODULE_0__.info(`Cimon: uploaded the agent's log as the ${name} artifact (id=${id})`);
     } catch (err) {
         _actions_core__WEBPACK_IMPORTED_MODULE_0__.warning(`Cimon: uploading the agent's log failed (non-fatal): ${err.message}`);
@@ -127999,6 +128039,7 @@ __webpack_handle_async_dependencies__();
 /***/ ((__unused_webpack___webpack_module__, __webpack_exports__, __nccwpck_require__) => {
 
 /* harmony export */ __nccwpck_require__.d(__webpack_exports__, {
+/* harmony export */   "p6": () => (/* binding */ SBOM_MARKERS),
 /* harmony export */   "ws": () => (/* binding */ parseSBOMEntries),
 /* harmony export */   "Ny": () => (/* binding */ parseSBOMDiagnosis),
 /* harmony export */   "iE": () => (/* binding */ isSBOMEnabled),
@@ -128010,6 +128051,20 @@ __webpack_handle_async_dependencies__();
  * GitHub Actions job summary.  Extracted so they can be unit-tested
  * independently of the @actions/* runtime.
  */
+
+/**
+ * Every string that parseSBOMEntries, parseSBOMDiagnosis and isSBOMEnabled
+ * look for in the stop output. None contains a newline, so a line that
+ * contains none of them cannot change what those parsers return: the post
+ * step keeps only lines with one of these in memory (see stop-output.js).
+ * Add a marker here whenever a parser starts looking for a new one.
+ */
+const SBOM_MARKERS = [
+    '"SBOM files written"',
+    '"SBOM diagnosis',
+    '"SBOM generation"',
+    'CIMON_SBOM_ENABLED',
+];
 
 /**
  * Parses SBOM file entries from cimon agent stop output.
@@ -128296,6 +128351,262 @@ function stopBinary(savedPath, exists) {
         );
     }
     return { path: savedPath };
+}
+
+
+/***/ }),
+
+/***/ 87806:
+/***/ ((__unused_webpack___webpack_module__, __webpack_exports__, __nccwpck_require__) => {
+
+/* harmony export */ __nccwpck_require__.d(__webpack_exports__, {
+/* harmony export */   "v1": () => (/* binding */ StopOutput),
+/* harmony export */   "td": () => (/* binding */ formatBytes)
+/* harmony export */ });
+/* unused harmony exports MAX_LINE_CHARS, MAX_KEPT_CHARS */
+/* harmony import */ var fs__WEBPACK_IMPORTED_MODULE_0__ = __nccwpck_require__(57147);
+/* harmony import */ var path__WEBPACK_IMPORTED_MODULE_1__ = __nccwpck_require__(71017);
+/* harmony import */ var _sbom_summary_js__WEBPACK_IMPORTED_MODULE_2__ = __nccwpck_require__(29021);
+// StopOutput collects the output of `cimon agent stop` without holding all
+// of it in memory.
+//
+// At debug level the agent can print more than fits in one JavaScript
+// string (about 512 MiB), and appending every chunk to a string then throws
+// "RangeError: Invalid string length" and crashes the post step. Instead:
+//   - every chunk is written, byte for byte, to a file under the given
+//     directory (RUNNER_TEMP), which becomes the agent-log artifact;
+//   - only the lines the SBOM parsers read (lines with one of SBOM_MARKERS)
+//     are kept in memory, and `text` joins them with newlines. The parsers
+//     skip every other line, and no marker contains a newline, so they
+//     return the same from `text` as from the whole output.
+//
+// stdout and stderr chunks go through one line buffer, in the order they
+// arrive, so lines are split exactly as they were when both streams were
+// appended to one string.
+//
+// Memory stays bounded however much the agent prints:
+//   - a line longer than maxLineChars is not kept; it counts as dropped
+//     only if it contains a marker;
+//   - when the kept lines exceed maxKeptChars, the oldest are dropped, so
+//     the diagnosis and SBOM lines the agent prints at the end are kept.
+// The default limits are far above what the agent prints in those lines,
+// so for real output nothing is dropped.
+//
+// append() never throws: exec calls it from a stream 'data' handler, where
+// an exception crashes the step and skips echoing that chunk to the log.
+
+
+
+
+
+const MAX_LINE_CHARS = 8 * 1024 * 1024;
+const MAX_KEPT_CHARS = 64 * 1024 * 1024;
+
+// The end of a long line that could hold the start of a marker that
+// continues in the next piece.
+const MARKER_TAIL_CHARS = Math.max(..._sbom_summary_js__WEBPACK_IMPORTED_MODULE_2__/* .SBOM_MARKERS.map */ .p6.map((m) => m.length)) - 1;
+
+function hasMarker(text) {
+    return _sbom_summary_js__WEBPACK_IMPORTED_MODULE_2__/* .SBOM_MARKERS.some */ .p6.some((m) => text.includes(m));
+}
+
+class StopOutput {
+    /**
+     * @param {{logRoot?: string|null, maxLineChars?: number, maxKeptChars?: number}} options
+     *   logRoot: directory to create the log file in (null: keep no file).
+     */
+    constructor({
+        logRoot = null,
+        maxLineChars = MAX_LINE_CHARS,
+        maxKeptChars = MAX_KEPT_CHARS,
+    } = {}) {
+        this.totalBytes = 0;
+        // Lines with a marker that were not kept, and their length.
+        this.droppedLines = 0;
+        this.droppedChars = 0;
+        this.logDir = null;
+        this.logFile = null;
+        // Set when the log file could not be created or written: it is
+        // then incomplete and must not be uploaded.
+        this.logError = null;
+
+        this._maxLineChars = maxLineChars;
+        this._maxKeptChars = maxKeptChars;
+        this._fd = null;
+        this._kept = [];
+        this._keptHead = 0;
+        this._keptChars = 0;
+        this._ended = false;
+        this._resetLine();
+
+        if (logRoot) {
+            try {
+                this.logDir = fs__WEBPACK_IMPORTED_MODULE_0__.mkdtempSync(path__WEBPACK_IMPORTED_MODULE_1__.join(logRoot, 'cimon-agent-log-'));
+                this.logFile = path__WEBPACK_IMPORTED_MODULE_1__.join(this.logDir, 'cimon-agent.log');
+                this._fd = fs__WEBPACK_IMPORTED_MODULE_0__.openSync(this.logFile, 'w');
+            } catch (err) {
+                this.logError = err;
+                this._closeLog();
+            }
+        }
+    }
+
+    /** Adds a chunk of stdout or stderr (a Buffer, as exec passes it). */
+    append(data) {
+        try {
+            // Log the bytes first, so the file is complete even if decoding fails.
+            const bytes = Buffer.isBuffer(data) ? data : Buffer.from(String(data));
+            this.totalBytes += bytes.length;
+            this._writeLog(bytes);
+            // Decode each chunk on its own, as the post step always has.
+            this._addText(Buffer.isBuffer(data) ? data.toString() : String(data));
+        } catch {
+            // Not expected. Give up on the line in progress as if it were
+            // too long and had a marker, so that it is reported as dropped
+            // (its length is then a lower bound).
+            if (!this._overflow) this._overflowChars = this._pending.length;
+            this._pending = '';
+            this._tail = '';
+            this._overflow = true;
+            this._overflowMarker = true;
+        }
+    }
+
+    /** Ends the output: keeps a last line without a newline, closes the log. */
+    end() {
+        if (this._ended) return;
+        this._ended = true;
+        try {
+            this._endLine();
+        } catch {
+            this.droppedLines++;
+        }
+        this._closeLog();
+    }
+
+    /** Removes the log file, for when it is not uploaded. */
+    discard() {
+        this._closeLog();
+        if (this.logDir) {
+            try {
+                fs__WEBPACK_IMPORTED_MODULE_0__.rmSync(this.logDir, { recursive: true, force: true });
+            } catch {
+                // Best effort: it is under RUNNER_TEMP, which the runner cleans.
+            }
+        }
+    }
+
+    /** The kept lines, joined with newlines: the input for the SBOM parsers. */
+    get text() {
+        return this._kept.slice(this._keptHead).join('\n');
+    }
+
+    _writeLog(bytes) {
+        if (this._fd === null) return;
+        try {
+            let offset = 0;
+            while (offset < bytes.length) {
+                const written = fs__WEBPACK_IMPORTED_MODULE_0__.writeSync(this._fd, bytes, offset, bytes.length - offset);
+                if (written <= 0) throw new Error(`writing ${this.logFile} made no progress`);
+                offset += written;
+            }
+        } catch (err) {
+            this.logError = err;
+            this._closeLog();
+        }
+    }
+
+    _closeLog() {
+        if (this._fd === null) return;
+        const fd = this._fd;
+        this._fd = null;
+        try {
+            fs__WEBPACK_IMPORTED_MODULE_0__.closeSync(fd);
+        } catch (err) {
+            this.logError = this.logError || err;
+        }
+    }
+
+    _addText(text) {
+        let start = 0;
+        for (;;) {
+            const newline = text.indexOf('\n', start);
+            if (newline === -1) {
+                this._extendLine(start === 0 ? text : text.slice(start));
+                return;
+            }
+            this._extendLine(text.slice(start, newline));
+            this._endLine();
+            start = newline + 1;
+        }
+    }
+
+    _extendLine(piece) {
+        if (piece.length === 0) return;
+        if (!this._overflow) {
+            if (this._pending.length + piece.length <= this._maxLineChars) {
+                this._pending += piece;
+                return;
+            }
+            // Too long to keep: from here on only note whether the line
+            // has a marker, and how long it is.
+            this._overflow = true;
+            this._overflowMarker = hasMarker(this._pending);
+            this._overflowChars = this._pending.length;
+            this._tail = this._pending.slice(-MARKER_TAIL_CHARS);
+            this._pending = '';
+        }
+        this._overflowChars += piece.length;
+        if (!this._overflowMarker) {
+            const window = this._tail + piece;
+            this._overflowMarker = hasMarker(window);
+            this._tail = window.slice(-MARKER_TAIL_CHARS);
+        }
+    }
+
+    _endLine() {
+        if (this._overflow) {
+            if (this._overflowMarker) {
+                this.droppedLines++;
+                this.droppedChars += this._overflowChars;
+            }
+        } else if (hasMarker(this._pending)) {
+            this._keep(this._pending);
+        }
+        this._resetLine();
+    }
+
+    _resetLine() {
+        this._pending = '';
+        this._overflow = false;
+        this._overflowMarker = false;
+        this._overflowChars = 0;
+        this._tail = '';
+    }
+
+    _keep(line) {
+        this._kept.push(line);
+        // Each kept line costs its length plus the newline that joins it.
+        this._keptChars += line.length + 1;
+        while (this._keptChars > this._maxKeptChars && this._keptHead < this._kept.length) {
+            const oldest = this._kept[this._keptHead];
+            this._kept[this._keptHead] = undefined;
+            this._keptHead++;
+            this._keptChars -= oldest.length + 1;
+            this.droppedLines++;
+            this.droppedChars += oldest.length;
+        }
+        if (this._keptHead > 1024 && this._keptHead * 2 > this._kept.length) {
+            this._kept = this._kept.slice(this._keptHead);
+            this._keptHead = 0;
+        }
+    }
+}
+
+/** Formats a byte count for the job log, e.g. "612.4 MiB". */
+function formatBytes(bytes) {
+    if (bytes < 1024 * 1024) return `${bytes} bytes`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
 
