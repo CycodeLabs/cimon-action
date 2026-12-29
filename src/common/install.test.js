@@ -9,6 +9,7 @@ import {
     checksumFor,
     cosignAsset,
     cosignVerifyEnv,
+    createInstallDir,
     installRelease,
     releaseAsset,
 } from './install.js';
@@ -67,6 +68,31 @@ describe('checksumFor', () => {
     it('does not match a name that only contains the file name', () => {
         assert.equal(checksumFor(text, 'cimon_linux_x86_64.tar'), '');
         assert.equal(checksumFor(`${'a'.repeat(64)}  evil-cimon_linux_x86_64.tar.gz`, 'cimon_linux_x86_64.tar.gz'), '');
+    });
+});
+
+describe('createInstallDir', () => {
+    let base;
+    beforeEach(() => {
+        base = fs.mkdtempSync(path.join(os.tmpdir(), 'cimon-install-dir-test-'));
+    });
+    afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
+
+    it('creates a new directory each time', () => {
+        const first = createInstallDir(base);
+        const second = createInstallDir(base);
+        assert.notEqual(first, second);
+        assert.deepEqual(fs.readdirSync(first), []);
+        assert.equal(path.dirname(first), base);
+    });
+
+    it('gives access to this account only', { skip: process.platform === 'win32' }, () => {
+        const before = process.umask(0);
+        try {
+            assert.equal(fs.statSync(createInstallDir(base)).mode & 0o777, 0o700);
+        } finally {
+            process.umask(before);
+        }
     });
 });
 

@@ -2,21 +2,11 @@ import core from '@actions/core';
 import exec from '@actions/exec';
 import fs from 'fs';
 import os from 'os';
-import path from 'path';
 import * as http from '@actions/http-client';
-import {
-    CIMON_COSIGN_PUBLIC_KEY,
-    COSIGN_SHA256,
-    checksumFor,
-    COSIGN_VERSION,
-    cosignVerifyEnv,
-    installRelease,
-    sha256File,
-} from '../common/install.js';
+import { createInstallDir, installRelease } from '../common/install.js';
 import {
     apiTokenFor,
     httpRequest,
-    CIMON_RELEASES_URL,
     ConfigError,
     isConfigError,
     latestV1Tag,
@@ -25,9 +15,6 @@ import {
 import { rateLimitWait, withRetry } from '../common/retry.js';
 
 const IS_WINDOWS = process.platform === 'win32';
-
-// Where the Windows release is downloaded: the runner's temp directory.
-const DOWNLOAD_DIR = IS_WINDOWS ? (process.env.RUNNER_TEMP || os.tmpdir()) : '/tmp';
 
 // latestVersion looks up the newest stable v1 release with the job's
 // github-token (see latestV1Tag), retrying rate limits and network failures.
@@ -50,150 +37,29 @@ async function latestVersion(githubToken) {
     });
 }
 
-async function installCosign() {
-    // Download cosign for signature verification, pinned by version and
-    // SHA256. A cosign already at this path (from an earlier step or job on
-    // a persistent runner) is reused only if it is the pinned binary.
-    const name = `cosign-linux-${process.arch === 'arm64' ? 'arm64' : 'amd64'}`;
-    const expected = COSIGN_SHA256[name];
-    const cosignUrl = `https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/${name}`;
-    const cosignPath = '/tmp/cosign';
-
-    if (!fs.existsSync(cosignPath) || (await sha256File(cosignPath)) !== expected) {
-        core.info(`Installing cosign ${COSIGN_VERSION}...`);
-        await downloadBinaryToFile(cosignUrl, cosignPath);
-        const actual = await sha256File(cosignPath);
-        if (actual !== expected) {
-            throw new Error(
-                `SHA256 mismatch for ${name} ${COSIGN_VERSION}: expected ` +
-                    `${expected}, got ${actual}. Refusing to run it.`
-            );
-        }
-        fs.chmodSync(cosignPath, 0o755);
-    }
-    return cosignPath;
-}
-
-// downloadV1Binary downloads and verifies cimon `version`. With pinned set
+// downloadRelease downloads and verifies cimon `version` through the
+// installer the attest action uses: the cosign signature on checksums.txt,
+// then the archive's SHA256, before anything is extracted. With pinned set
 // (the version input chose it), a release that does not exist is a
 // ConfigError.
-async function downloadV1Binary(version, { pinned = false } = {}) {
-    const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
-    const baseUrl = `${CIMON_RELEASES_URL}/download/${version}`;
-    const tarName = `cimon_linux_${arch}.tar.gz`;
-    const tarPath = '/tmp/cimon-v1.tar.gz';
-    const checksumPath = '/tmp/cimon-v1-checksums.txt';
-    const checksumSigPath = '/tmp/cimon-v1-checksums.txt.sig';
-
-    core.info(`Downloading cimon ${version} for ${arch}...`);
-    try {
-        await downloadBinaryToFile(`${baseUrl}/${tarName}`, tarPath);
-    } catch (error) {
-        // A missing tarball is almost always a mistyped or unpublished
-        // version; say so before the signature check reports it as an
-        // unsigned release.
-        const Kind = pinned && error.httpStatusCode === 404 ? ConfigError : Error;
-        throw new Kind(
-            `Could not download cimon ${version} (${error.message}). Check ` +
-                `that ${version} is a published release at ${CIMON_RELEASES_URL}.`
-        );
-    }
-    await downloadBinaryToFile(`${baseUrl}/checksums.txt`, checksumPath);
-
-    // Step 1: Verify cosign signature on checksums.txt.
-    // This proves the checksums were signed by Cycode's private key.
-    // Even if an attacker compromises the GitHub release, they can't
-    // forge a valid signature without the private key.
-    // MANDATORY: if signature is missing or invalid, abort.
-    core.info('Downloading cosign signature...');
-    try {
-        await downloadBinaryToFile(`${baseUrl}/checksums.txt.sig`, checksumSigPath);
-    } catch (error) {
-        if (error.httpStatusCode !== 404) {
-            throw error;
-        }
-        throw new Error(
-            `Cosign signature file not found for ${version} (HTTP 404).\n` +
-            `All v1.x releases must be signed. This may indicate a compromised or incomplete release.`
-        );
-    }
-
-    const cosignPath = await installCosign();
-
-    // The public key ships inside the action, not with the release (which
-    // an attacker could replace).
-    const pubKeyPath = '/tmp/cimon-cosign-verify.pub';
-    fs.writeFileSync(pubKeyPath, CIMON_COSIGN_PUBLIC_KEY);
-
-    core.info('Verifying cosign signature...');
-    const verifyResult = await exec.exec(cosignPath, [
-        'verify-blob',
-        '--key', pubKeyPath,
-        '--signature', checksumSigPath,
-        '--insecure-ignore-tlog',
-        checksumPath,
-    ], { ignoreReturnCode: true, silent: true, env: cosignVerifyEnv(pubKeyPath) });
-
-    if (verifyResult !== 0) {
-        throw new Error(
-            `Cosign signature verification FAILED for ${version}!\n` +
-            `The checksums file was not signed by Cycode's key.\n` +
-            `This may indicate a compromised release. Aborting.`
-        );
-    }
-    core.info('Cosign signature verified — checksums are authentic');
-
-    // Step 2: Verify SHA256 checksum of the binary.
-    core.info('Verifying SHA256 checksum...');
-    const checksumContent = fs.readFileSync(checksumPath, 'utf8');
-    const expectedHash = checksumFor(checksumContent, tarName);
-
-    if (!expectedHash) {
-        throw new Error(`Checksum not found for ${tarName} in checksums.txt`);
-    }
-
-    const { createHash } = await import('crypto');
-    const fileBuffer = fs.readFileSync(tarPath);
-    const actualHash = createHash('sha256').update(fileBuffer).digest('hex');
-
-    if (actualHash !== expectedHash) {
-        throw new Error(
-            `SHA256 checksum mismatch for ${tarName}!\n` +
-            `  Expected: ${expectedHash}\n` +
-            `  Got:      ${actualHash}\n` +
-            `  This may indicate a compromised release. Aborting.`
-        );
-    }
-
-    core.info(`Binary verified (cosign + SHA256): ${actualHash.substring(0, 16)}...`);
-
-    // Extract into an empty directory, so a binary an earlier job left
-    // there on a persistent self-hosted runner can never be the one that
-    // runs.
-    const extractDir = '/tmp/cimon-v1';
-    fs.rmSync(extractDir, { recursive: true, force: true });
-    fs.mkdirSync(extractDir, { recursive: true });
-    await exec.exec('tar', ['-xzf', tarPath, '-C', extractDir]);
-    fs.chmodSync(`${extractDir}/cimon`, 0o755);
-
-    return `${extractDir}/cimon`;
-}
-
-// On Windows the release zip goes through the installer the attest action
-// uses: the cosign signature on checksums.txt, then the zip's SHA256, before
-// anything is extracted. There is no Windows install script.
-async function downloadWindowsBinary(version, { pinned = false } = {}) {
+//
+// The agent runs as root when sudo is available, so everything goes into a
+// new directory that only the runner's account can write to. The post step
+// finds the binary there through the release-path state; the runner empties
+// its temp directory when the job ends.
+async function downloadRelease(version, { pinned = false } = {}) {
     return installRelease({
         tag: version,
         pinned,
-        workDir: path.join(DOWNLOAD_DIR, 'cimon-v1'),
+        workDir: createInstallDir(process.env.RUNNER_TEMP || os.tmpdir()),
         log: (message) => core.info(message),
         download: downloadBinaryToFile,
         run: (command, args, options = {}) =>
             exec.exec(command, args, { ignoreReturnCode: true, ...options }),
         // Windows' own tar.exe (bsdtar) extracts zip archives.
-        extract: async (archive, dest) => {
-            const code = await exec.exec('tar', ['-xf', archive, '-C', dest], {
+        extract: async (archive, dest, kind) => {
+            const flags = kind === 'zip' ? '-xf' : '-xzf';
+            const code = await exec.exec('tar', [flags, archive, '-C', dest], {
                 ignoreReturnCode: true,
             });
             if (code !== 0) {
@@ -358,31 +224,19 @@ async function run(config) {
         }
 
         releasePath = release.releasePath;
-    } else if (IS_WINDOWS) {
-        // The version input names a release, such as a release candidate,
-        // which the latest-v1 lookup never picks.
+    } else {
+        // A pinned version, which can be a release candidate, skips the
+        // latest-release lookup, so nothing fetched at run time decides
+        // which binary runs.
+        const pinned = release.version !== '';
         const version =
             release.version || (await latestVersion(config.github.token));
         core.info(
-            release.version !== ''
+            pinned
                 ? `Running Cimon ${version} (pinned by the version input)`
-                : `Running Cimon ${version}, the latest v1 release`
+                : `Running Cimon ${version} (the latest release)`
         );
-        releasePath = await downloadWindowsBinary(version, {
-            pinned: release.version !== '',
-        });
-    } else if (release.version !== '') {
-        // A pinned version skips the lookup, so nothing fetched at run time
-        // decides which binary runs.
-        core.info(`Running Cimon ${release.version} (pinned by the version input)`);
-        releasePath = await downloadV1Binary(release.version, { pinned: true });
-    } else {
-        // Every other run takes the latest v1 release through the same
-        // verified download (cosign signature on checksums.txt, then the
-        // tarball's SHA256).
-        const version = await latestVersion(config.github.token);
-        core.info(`Running Cimon ${version} (the latest release)`);
-        releasePath = await downloadV1Binary(version);
+        releasePath = await downloadRelease(version, { pinned });
     }
 
     if (IS_WINDOWS) {

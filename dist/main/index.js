@@ -27426,15 +27426,10 @@ module.exports = parseParams
 /***/ ((__unused_webpack___webpack_module__, __webpack_exports__, __nccwpck_require__) => {
 
 /* harmony export */ __nccwpck_require__.d(__webpack_exports__, {
-/* harmony export */   "GH": () => (/* binding */ CIMON_COSIGN_PUBLIC_KEY),
-/* harmony export */   "_t": () => (/* binding */ COSIGN_VERSION),
-/* harmony export */   "GS": () => (/* binding */ COSIGN_SHA256),
-/* harmony export */   "ob": () => (/* binding */ sha256File),
-/* harmony export */   "oe": () => (/* binding */ checksumFor),
-/* harmony export */   "PS": () => (/* binding */ cosignVerifyEnv),
+/* harmony export */   "DB": () => (/* binding */ createInstallDir),
 /* harmony export */   "Uj": () => (/* binding */ installRelease)
 /* harmony export */ });
-/* unused harmony exports releaseAsset, cosignAsset */
+/* unused harmony exports CIMON_COSIGN_PUBLIC_KEY, COSIGN_VERSION, COSIGN_SHA256, releaseAsset, cosignAsset, sha256File, checksumFor, cosignVerifyEnv */
 /* harmony import */ var crypto__WEBPACK_IMPORTED_MODULE_0__ = __nccwpck_require__(6113);
 /* harmony import */ var fs__WEBPACK_IMPORTED_MODULE_1__ = __nccwpck_require__(7147);
 /* harmony import */ var path__WEBPACK_IMPORTED_MODULE_2__ = __nccwpck_require__(1017);
@@ -27580,6 +27575,15 @@ async function installCosign({ platform, arch, workDir, download, cosignSha256, 
 // as one where the Cimon agent's prevent mode does not allow it.
 function cosignVerifyEnv(keyPath, env = process.env) {
     return { ...env, SIGSTORE_CT_LOG_PUBLIC_KEY_FILE: keyPath };
+}
+
+// createInstallDir creates a new directory under base for one install and
+// returns its path. mkdtemp picks an unused name, fails rather than accept a
+// directory that already exists, and gives access to this account only. A
+// fixed name in a shared directory would let another account on the machine
+// create it first and replace the binary after it is verified.
+function createInstallDir(base) {
+    return fs__WEBPACK_IMPORTED_MODULE_1__.mkdtempSync(path__WEBPACK_IMPORTED_MODULE_2__.join(base, 'cimon-'));
 }
 
 // installRelease downloads cimon release `tag` into workDir, verifies it, and
@@ -28107,12 +28111,10 @@ __nccwpck_require__.a(__webpack_module__, async (__webpack_handle_async_dependen
 /* harmony import */ var _actions_exec__WEBPACK_IMPORTED_MODULE_1__ = __nccwpck_require__(1514);
 /* harmony import */ var fs__WEBPACK_IMPORTED_MODULE_2__ = __nccwpck_require__(7147);
 /* harmony import */ var os__WEBPACK_IMPORTED_MODULE_3__ = __nccwpck_require__(2037);
-/* harmony import */ var path__WEBPACK_IMPORTED_MODULE_4__ = __nccwpck_require__(1017);
-/* harmony import */ var _actions_http_client__WEBPACK_IMPORTED_MODULE_5__ = __nccwpck_require__(6255);
-/* harmony import */ var _common_install_js__WEBPACK_IMPORTED_MODULE_6__ = __nccwpck_require__(2441);
-/* harmony import */ var _common_release_js__WEBPACK_IMPORTED_MODULE_7__ = __nccwpck_require__(9630);
-/* harmony import */ var _common_retry_js__WEBPACK_IMPORTED_MODULE_8__ = __nccwpck_require__(3045);
-
+/* harmony import */ var _actions_http_client__WEBPACK_IMPORTED_MODULE_4__ = __nccwpck_require__(6255);
+/* harmony import */ var _common_install_js__WEBPACK_IMPORTED_MODULE_5__ = __nccwpck_require__(2441);
+/* harmony import */ var _common_release_js__WEBPACK_IMPORTED_MODULE_6__ = __nccwpck_require__(9630);
+/* harmony import */ var _common_retry_js__WEBPACK_IMPORTED_MODULE_7__ = __nccwpck_require__(3045);
 
 
 
@@ -28124,13 +28126,10 @@ __nccwpck_require__.a(__webpack_module__, async (__webpack_handle_async_dependen
 
 const IS_WINDOWS = process.platform === 'win32';
 
-// Where the Windows release is downloaded: the runner's temp directory.
-const DOWNLOAD_DIR = IS_WINDOWS ? (process.env.RUNNER_TEMP || os__WEBPACK_IMPORTED_MODULE_3__.tmpdir()) : '/tmp';
-
 // latestVersion looks up the newest stable v1 release with the job's
 // github-token (see latestV1Tag), retrying rate limits and network failures.
 async function latestVersion(githubToken) {
-    const token = (0,_common_release_js__WEBPACK_IMPORTED_MODULE_7__/* .apiTokenFor */ ._m)(githubToken, process.env.GITHUB_SERVER_URL);
+    const token = (0,_common_release_js__WEBPACK_IMPORTED_MODULE_6__/* .apiTokenFor */ ._m)(githubToken, process.env.GITHUB_SERVER_URL);
     if (!token) {
         _actions_core__WEBPACK_IMPORTED_MODULE_0__.warning(
             'Looking up the latest cimon release without a github.com token, ' +
@@ -28140,158 +28139,37 @@ async function latestVersion(githubToken) {
         );
     }
     _actions_core__WEBPACK_IMPORTED_MODULE_0__.info('Looking up the latest cimon release...');
-    return (0,_common_release_js__WEBPACK_IMPORTED_MODULE_7__/* .latestV1Tag */ .ow)({
-        request: (0,_common_release_js__WEBPACK_IMPORTED_MODULE_7__/* .httpRequest */ .c3)(httpClient),
+    return (0,_common_release_js__WEBPACK_IMPORTED_MODULE_6__/* .latestV1Tag */ .ow)({
+        request: (0,_common_release_js__WEBPACK_IMPORTED_MODULE_6__/* .httpRequest */ .c3)(httpClient),
         token,
         log: (message) => _actions_core__WEBPACK_IMPORTED_MODULE_0__.info(message),
         warn: (message) => _actions_core__WEBPACK_IMPORTED_MODULE_0__.warning(message),
     });
 }
 
-async function installCosign() {
-    // Download cosign for signature verification, pinned by version and
-    // SHA256. A cosign already at this path (from an earlier step or job on
-    // a persistent runner) is reused only if it is the pinned binary.
-    const name = `cosign-linux-${process.arch === 'arm64' ? 'arm64' : 'amd64'}`;
-    const expected = _common_install_js__WEBPACK_IMPORTED_MODULE_6__/* .COSIGN_SHA256 */ .GS[name];
-    const cosignUrl = `https://github.com/sigstore/cosign/releases/download/${_common_install_js__WEBPACK_IMPORTED_MODULE_6__/* .COSIGN_VERSION */ ._t}/${name}`;
-    const cosignPath = '/tmp/cosign';
-
-    if (!fs__WEBPACK_IMPORTED_MODULE_2__.existsSync(cosignPath) || (await (0,_common_install_js__WEBPACK_IMPORTED_MODULE_6__/* .sha256File */ .ob)(cosignPath)) !== expected) {
-        _actions_core__WEBPACK_IMPORTED_MODULE_0__.info(`Installing cosign ${_common_install_js__WEBPACK_IMPORTED_MODULE_6__/* .COSIGN_VERSION */ ._t}...`);
-        await downloadBinaryToFile(cosignUrl, cosignPath);
-        const actual = await (0,_common_install_js__WEBPACK_IMPORTED_MODULE_6__/* .sha256File */ .ob)(cosignPath);
-        if (actual !== expected) {
-            throw new Error(
-                `SHA256 mismatch for ${name} ${_common_install_js__WEBPACK_IMPORTED_MODULE_6__/* .COSIGN_VERSION */ ._t}: expected ` +
-                    `${expected}, got ${actual}. Refusing to run it.`
-            );
-        }
-        fs__WEBPACK_IMPORTED_MODULE_2__.chmodSync(cosignPath, 0o755);
-    }
-    return cosignPath;
-}
-
-// downloadV1Binary downloads and verifies cimon `version`. With pinned set
+// downloadRelease downloads and verifies cimon `version` through the
+// installer the attest action uses: the cosign signature on checksums.txt,
+// then the archive's SHA256, before anything is extracted. With pinned set
 // (the version input chose it), a release that does not exist is a
 // ConfigError.
-async function downloadV1Binary(version, { pinned = false } = {}) {
-    const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
-    const baseUrl = `${_common_release_js__WEBPACK_IMPORTED_MODULE_7__/* .CIMON_RELEASES_URL */ .GW}/download/${version}`;
-    const tarName = `cimon_linux_${arch}.tar.gz`;
-    const tarPath = '/tmp/cimon-v1.tar.gz';
-    const checksumPath = '/tmp/cimon-v1-checksums.txt';
-    const checksumSigPath = '/tmp/cimon-v1-checksums.txt.sig';
-
-    _actions_core__WEBPACK_IMPORTED_MODULE_0__.info(`Downloading cimon ${version} for ${arch}...`);
-    try {
-        await downloadBinaryToFile(`${baseUrl}/${tarName}`, tarPath);
-    } catch (error) {
-        // A missing tarball is almost always a mistyped or unpublished
-        // version; say so before the signature check reports it as an
-        // unsigned release.
-        const Kind = pinned && error.httpStatusCode === 404 ? _common_release_js__WEBPACK_IMPORTED_MODULE_7__/* .ConfigError */ .x1 : Error;
-        throw new Kind(
-            `Could not download cimon ${version} (${error.message}). Check ` +
-                `that ${version} is a published release at ${_common_release_js__WEBPACK_IMPORTED_MODULE_7__/* .CIMON_RELEASES_URL */ .GW}.`
-        );
-    }
-    await downloadBinaryToFile(`${baseUrl}/checksums.txt`, checksumPath);
-
-    // Step 1: Verify cosign signature on checksums.txt.
-    // This proves the checksums were signed by Cycode's private key.
-    // Even if an attacker compromises the GitHub release, they can't
-    // forge a valid signature without the private key.
-    // MANDATORY: if signature is missing or invalid, abort.
-    _actions_core__WEBPACK_IMPORTED_MODULE_0__.info('Downloading cosign signature...');
-    try {
-        await downloadBinaryToFile(`${baseUrl}/checksums.txt.sig`, checksumSigPath);
-    } catch (error) {
-        if (error.httpStatusCode !== 404) {
-            throw error;
-        }
-        throw new Error(
-            `Cosign signature file not found for ${version} (HTTP 404).\n` +
-            `All v1.x releases must be signed. This may indicate a compromised or incomplete release.`
-        );
-    }
-
-    const cosignPath = await installCosign();
-
-    // The public key ships inside the action, not with the release (which
-    // an attacker could replace).
-    const pubKeyPath = '/tmp/cimon-cosign-verify.pub';
-    fs__WEBPACK_IMPORTED_MODULE_2__.writeFileSync(pubKeyPath, _common_install_js__WEBPACK_IMPORTED_MODULE_6__/* .CIMON_COSIGN_PUBLIC_KEY */ .GH);
-
-    _actions_core__WEBPACK_IMPORTED_MODULE_0__.info('Verifying cosign signature...');
-    const verifyResult = await _actions_exec__WEBPACK_IMPORTED_MODULE_1__.exec(cosignPath, [
-        'verify-blob',
-        '--key', pubKeyPath,
-        '--signature', checksumSigPath,
-        '--insecure-ignore-tlog',
-        checksumPath,
-    ], { ignoreReturnCode: true, silent: true, env: (0,_common_install_js__WEBPACK_IMPORTED_MODULE_6__/* .cosignVerifyEnv */ .PS)(pubKeyPath) });
-
-    if (verifyResult !== 0) {
-        throw new Error(
-            `Cosign signature verification FAILED for ${version}!\n` +
-            `The checksums file was not signed by Cycode's key.\n` +
-            `This may indicate a compromised release. Aborting.`
-        );
-    }
-    _actions_core__WEBPACK_IMPORTED_MODULE_0__.info('Cosign signature verified — checksums are authentic');
-
-    // Step 2: Verify SHA256 checksum of the binary.
-    _actions_core__WEBPACK_IMPORTED_MODULE_0__.info('Verifying SHA256 checksum...');
-    const checksumContent = fs__WEBPACK_IMPORTED_MODULE_2__.readFileSync(checksumPath, 'utf8');
-    const expectedHash = (0,_common_install_js__WEBPACK_IMPORTED_MODULE_6__/* .checksumFor */ .oe)(checksumContent, tarName);
-
-    if (!expectedHash) {
-        throw new Error(`Checksum not found for ${tarName} in checksums.txt`);
-    }
-
-    const { createHash } = await Promise.resolve(/* import() */).then(__nccwpck_require__.t.bind(__nccwpck_require__, 6113, 19));
-    const fileBuffer = fs__WEBPACK_IMPORTED_MODULE_2__.readFileSync(tarPath);
-    const actualHash = createHash('sha256').update(fileBuffer).digest('hex');
-
-    if (actualHash !== expectedHash) {
-        throw new Error(
-            `SHA256 checksum mismatch for ${tarName}!\n` +
-            `  Expected: ${expectedHash}\n` +
-            `  Got:      ${actualHash}\n` +
-            `  This may indicate a compromised release. Aborting.`
-        );
-    }
-
-    _actions_core__WEBPACK_IMPORTED_MODULE_0__.info(`Binary verified (cosign + SHA256): ${actualHash.substring(0, 16)}...`);
-
-    // Extract into an empty directory, so a binary an earlier job left
-    // there on a persistent self-hosted runner can never be the one that
-    // runs.
-    const extractDir = '/tmp/cimon-v1';
-    fs__WEBPACK_IMPORTED_MODULE_2__.rmSync(extractDir, { recursive: true, force: true });
-    fs__WEBPACK_IMPORTED_MODULE_2__.mkdirSync(extractDir, { recursive: true });
-    await _actions_exec__WEBPACK_IMPORTED_MODULE_1__.exec('tar', ['-xzf', tarPath, '-C', extractDir]);
-    fs__WEBPACK_IMPORTED_MODULE_2__.chmodSync(`${extractDir}/cimon`, 0o755);
-
-    return `${extractDir}/cimon`;
-}
-
-// On Windows the release zip goes through the installer the attest action
-// uses: the cosign signature on checksums.txt, then the zip's SHA256, before
-// anything is extracted. There is no Windows install script.
-async function downloadWindowsBinary(version, { pinned = false } = {}) {
-    return (0,_common_install_js__WEBPACK_IMPORTED_MODULE_6__/* .installRelease */ .Uj)({
+//
+// The agent runs as root when sudo is available, so everything goes into a
+// new directory that only the runner's account can write to. The post step
+// finds the binary there through the release-path state; the runner empties
+// its temp directory when the job ends.
+async function downloadRelease(version, { pinned = false } = {}) {
+    return (0,_common_install_js__WEBPACK_IMPORTED_MODULE_5__/* .installRelease */ .Uj)({
         tag: version,
         pinned,
-        workDir: path__WEBPACK_IMPORTED_MODULE_4__.join(DOWNLOAD_DIR, 'cimon-v1'),
+        workDir: (0,_common_install_js__WEBPACK_IMPORTED_MODULE_5__/* .createInstallDir */ .DB)(process.env.RUNNER_TEMP || os__WEBPACK_IMPORTED_MODULE_3__.tmpdir()),
         log: (message) => _actions_core__WEBPACK_IMPORTED_MODULE_0__.info(message),
         download: downloadBinaryToFile,
         run: (command, args, options = {}) =>
             _actions_exec__WEBPACK_IMPORTED_MODULE_1__.exec(command, args, { ignoreReturnCode: true, ...options }),
         // Windows' own tar.exe (bsdtar) extracts zip archives.
-        extract: async (archive, dest) => {
-            const code = await _actions_exec__WEBPACK_IMPORTED_MODULE_1__.exec('tar', ['-xf', archive, '-C', dest], {
+        extract: async (archive, dest, kind) => {
+            const flags = kind === 'zip' ? '-xf' : '-xzf';
+            const code = await _actions_exec__WEBPACK_IMPORTED_MODULE_1__.exec('tar', [flags, archive, '-C', dest], {
                 ignoreReturnCode: true,
             });
             if (code !== 0) {
@@ -28335,7 +28213,7 @@ async function verifyWindowsAgent(releasePath) {
 
 // A request that stops sending data for a minute fails (and is retried)
 // instead of holding the job for the client's default of three minutes.
-const httpClient = new _actions_http_client__WEBPACK_IMPORTED_MODULE_5__.HttpClient('cimon-action', [], {
+const httpClient = new _actions_http_client__WEBPACK_IMPORTED_MODULE_4__.HttpClient('cimon-action', [], {
     socketTimeout: 60 * 1000,
 });
 
@@ -28345,7 +28223,7 @@ const httpClient = new _actions_http_client__WEBPACK_IMPORTED_MODULE_5__.HttpCli
 // carrying httpStatusCode. The body is kept as bytes: readBody() returns a
 // string, which corrupts binary data through UTF-8 re-encoding.
 async function downloadBinaryToFile(url, filePath) {
-    await (0,_common_retry_js__WEBPACK_IMPORTED_MODULE_8__/* .withRetry */ .JN)(() => downloadOnce(url, filePath), {
+    await (0,_common_retry_js__WEBPACK_IMPORTED_MODULE_7__/* .withRetry */ .JN)(() => downloadOnce(url, filePath), {
         what: `Downloading ${url}`,
         log: (message) => _actions_core__WEBPACK_IMPORTED_MODULE_0__.info(message),
     });
@@ -28358,7 +28236,7 @@ async function downloadOnce(url, filePath) {
         message.resume();
         const error = new Error(`HTTP ${message.statusCode} from ${url}`);
         error.httpStatusCode = message.statusCode;
-        const wait = (0,_common_retry_js__WEBPACK_IMPORTED_MODULE_8__/* .rateLimitWait */ .wt)(message.statusCode, message.headers);
+        const wait = (0,_common_retry_js__WEBPACK_IMPORTED_MODULE_7__/* .rateLimitWait */ .wt)(message.statusCode, message.headers);
         if (wait >= 0) {
             error.retryAfterMs = wait;
         }
@@ -28434,12 +28312,12 @@ async function run(config) {
         verifyWindowsInputs(config);
     }
 
-    const release = (0,_common_release_js__WEBPACK_IMPORTED_MODULE_7__/* .resolveRelease */ .U)(
+    const release = (0,_common_release_js__WEBPACK_IMPORTED_MODULE_6__/* .resolveRelease */ .U)(
         config.cimon.releasePath,
         config.cimon.version
     );
     if (release.version !== '' && !release.version.startsWith('v1.')) {
-        throw new _common_release_js__WEBPACK_IMPORTED_MODULE_7__/* .ConfigError */ .x1(
+        throw new _common_release_js__WEBPACK_IMPORTED_MODULE_6__/* .ConfigError */ .x1(
             `version ${release.version} is not supported: this action ` +
                 `runs cimon v1.x releases.`
         );
@@ -28456,31 +28334,19 @@ async function run(config) {
         }
 
         releasePath = release.releasePath;
-    } else if (IS_WINDOWS) {
-        // The version input names a release, such as a release candidate,
-        // which the latest-v1 lookup never picks.
+    } else {
+        // A pinned version, which can be a release candidate, skips the
+        // latest-release lookup, so nothing fetched at run time decides
+        // which binary runs.
+        const pinned = release.version !== '';
         const version =
             release.version || (await latestVersion(config.github.token));
         _actions_core__WEBPACK_IMPORTED_MODULE_0__.info(
-            release.version !== ''
+            pinned
                 ? `Running Cimon ${version} (pinned by the version input)`
-                : `Running Cimon ${version}, the latest v1 release`
+                : `Running Cimon ${version} (the latest release)`
         );
-        releasePath = await downloadWindowsBinary(version, {
-            pinned: release.version !== '',
-        });
-    } else if (release.version !== '') {
-        // A pinned version skips the lookup, so nothing fetched at run time
-        // decides which binary runs.
-        _actions_core__WEBPACK_IMPORTED_MODULE_0__.info(`Running Cimon ${release.version} (pinned by the version input)`);
-        releasePath = await downloadV1Binary(release.version, { pinned: true });
-    } else {
-        // Every other run takes the latest v1 release through the same
-        // verified download (cosign signature on checksums.txt, then the
-        // tarball's SHA256).
-        const version = await latestVersion(config.github.token);
-        _actions_core__WEBPACK_IMPORTED_MODULE_0__.info(`Running Cimon ${version} (the latest release)`);
-        releasePath = await downloadV1Binary(version);
+        releasePath = await downloadRelease(version, { pinned });
     }
 
     if (IS_WINDOWS) {
@@ -28600,7 +28466,7 @@ try {
     _actions_core__WEBPACK_IMPORTED_MODULE_0__.error(`Cimon action error: ${log}`);
     // A mistake in the version input fails the step whatever fail-on-error
     // says (see ConfigError).
-    if (failOnError || (0,_common_release_js__WEBPACK_IMPORTED_MODULE_7__/* .isConfigError */ .yb)(error)) {
+    if (failOnError || (0,_common_release_js__WEBPACK_IMPORTED_MODULE_6__/* .isConfigError */ .yb)(error)) {
         _actions_core__WEBPACK_IMPORTED_MODULE_0__.setFailed(log);
     }
 }
@@ -28717,36 +28583,6 @@ __webpack_handle_async_dependencies__();
 /******/ 	};
 /******/ })();
 /******/ 
-/******/ /* webpack/runtime/create fake namespace object */
-/******/ (() => {
-/******/ 	var getProto = Object.getPrototypeOf ? (obj) => (Object.getPrototypeOf(obj)) : (obj) => (obj.__proto__);
-/******/ 	var leafPrototypes;
-/******/ 	// create a fake namespace object
-/******/ 	// mode & 1: value is a module id, require it
-/******/ 	// mode & 2: merge all properties of value into the ns
-/******/ 	// mode & 4: return value when already ns object
-/******/ 	// mode & 16: return value when it's Promise-like
-/******/ 	// mode & 8|1: behave like require
-/******/ 	__nccwpck_require__.t = function(value, mode) {
-/******/ 		if(mode & 1) value = this(value);
-/******/ 		if(mode & 8) return value;
-/******/ 		if(typeof value === 'object' && value) {
-/******/ 			if((mode & 4) && value.__esModule) return value;
-/******/ 			if((mode & 16) && typeof value.then === 'function') return value;
-/******/ 		}
-/******/ 		var ns = Object.create(null);
-/******/ 		__nccwpck_require__.r(ns);
-/******/ 		var def = {};
-/******/ 		leafPrototypes = leafPrototypes || [null, getProto({}), getProto([]), getProto(getProto)];
-/******/ 		for(var current = mode & 2 && value; typeof current == 'object' && !~leafPrototypes.indexOf(current); current = getProto(current)) {
-/******/ 			Object.getOwnPropertyNames(current).forEach((key) => (def[key] = () => (value[key])));
-/******/ 		}
-/******/ 		def['default'] = () => (value);
-/******/ 		__nccwpck_require__.d(ns, def);
-/******/ 		return ns;
-/******/ 	};
-/******/ })();
-/******/ 
 /******/ /* webpack/runtime/define property getters */
 /******/ (() => {
 /******/ 	// define getter functions for harmony exports
@@ -28762,17 +28598,6 @@ __webpack_handle_async_dependencies__();
 /******/ /* webpack/runtime/hasOwnProperty shorthand */
 /******/ (() => {
 /******/ 	__nccwpck_require__.o = (obj, prop) => (Object.prototype.hasOwnProperty.call(obj, prop))
-/******/ })();
-/******/ 
-/******/ /* webpack/runtime/make namespace object */
-/******/ (() => {
-/******/ 	// define __esModule on exports
-/******/ 	__nccwpck_require__.r = (exports) => {
-/******/ 		if(typeof Symbol !== 'undefined' && Symbol.toStringTag) {
-/******/ 			Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
-/******/ 		}
-/******/ 		Object.defineProperty(exports, '__esModule', { value: true });
-/******/ 	};
 /******/ })();
 /******/ 
 /******/ /* webpack/runtime/compat */

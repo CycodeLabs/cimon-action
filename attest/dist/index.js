@@ -127920,7 +127920,7 @@ __webpack_async_result__();
 /* harmony export */ __nccwpck_require__.d(__webpack_exports__, {
 /* harmony export */   Rs: () => (/* binding */ installRelease)
 /* harmony export */ });
-/* unused harmony exports CIMON_COSIGN_PUBLIC_KEY, COSIGN_VERSION, COSIGN_SHA256, releaseAsset, cosignAsset, sha256File, checksumFor, cosignVerifyEnv */
+/* unused harmony exports CIMON_COSIGN_PUBLIC_KEY, COSIGN_VERSION, COSIGN_SHA256, releaseAsset, cosignAsset, sha256File, checksumFor, cosignVerifyEnv, createInstallDir */
 /* harmony import */ var crypto__WEBPACK_IMPORTED_MODULE_0__ = __nccwpck_require__(76982);
 /* harmony import */ var fs__WEBPACK_IMPORTED_MODULE_1__ = __nccwpck_require__(79896);
 /* harmony import */ var path__WEBPACK_IMPORTED_MODULE_2__ = __nccwpck_require__(16928);
@@ -128066,6 +128066,15 @@ async function installCosign({ platform, arch, workDir, download, cosignSha256, 
 // as one where the Cimon agent's prevent mode does not allow it.
 function cosignVerifyEnv(keyPath, env = process.env) {
     return { ...env, SIGSTORE_CT_LOG_PUBLIC_KEY_FILE: keyPath };
+}
+
+// createInstallDir creates a new directory under base for one install and
+// returns its path. mkdtemp picks an unused name, fails rather than accept a
+// directory that already exists, and gives access to this account only. A
+// fixed name in a shared directory would let another account on the machine
+// create it first and replace the binary after it is verified.
+function createInstallDir(base) {
+    return fs.mkdtempSync(path.join(base, 'cimon-'));
 }
 
 // installRelease downloads cimon release `tag` into workDir, verifies it, and

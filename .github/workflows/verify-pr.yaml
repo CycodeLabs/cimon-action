@@ -137,8 +137,11 @@ jobs:
         env:
           OUTCOME: ${{ steps.cimon.outcome }}
         run: |
-          $exe = Join-Path $env:RUNNER_TEMP 'cimon-v1\cimon\cimon.exe'
-          if (-not (Test-Path (Join-Path $env:RUNNER_TEMP 'cimon-v1\cosign-windows-amd64.exe'))) { throw 'cosign was not installed to verify the release' }
+          # The action installs into a new directory with a random suffix.
+          $installs = @(Get-ChildItem -Directory $env:RUNNER_TEMP -Filter 'cimon-*' | Where-Object { Test-Path (Join-Path $_.FullName 'checksums.txt') })
+          if ($installs.Count -ne 1) { throw "expected one install directory, found $($installs.Count)" }
+          $exe = Join-Path $installs[0].FullName 'cimon\cimon.exe'
+          if (-not (Test-Path (Join-Path $installs[0].FullName 'cosign-windows-amd64.exe'))) { throw 'cosign was not installed to verify the release' }
           # The archive is unpacked only after its signature and digest check.
           if (-not (Test-Path $exe)) { throw "the release was not unpacked to $exe" }
           & $exe attest --help | Out-Null
@@ -280,14 +283,32 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@8e5e7e5ab8b370d6c329ec480221332ada57f0ab # v3.5.2
 
-      # A binary an earlier job left at the install path must not be reused:
-      # without a version the action installs the latest release every run.
-      # If it ran this one, starting the agent would fail the next step.
-      - name: Leave a stale binary at the install path
+      # Files another account on the runner leaves in the shared temp
+      # directory must play no part in the install. The account also keeps
+      # claiming the directory names while the action installs.
+      - name: Leave another account's files in the shared temp directory
         run: |
-          mkdir -p /tmp/cimon-v1
-          printf '#!/bin/sh\necho "stale binary was reused" >&2\nexit 1\n' > /tmp/cimon-v1/cimon
-          chmod +x /tmp/cimon-v1/cimon
+          sudo useradd --create-home other
+          cat > other.sh <<'EOF'
+          umask 0
+          fake='#!/bin/sh
+          echo "ran a file of another account" >&2
+          exit 1'
+          for dir in /tmp/cimon /tmp/cimon-v1; do
+            mkdir -p "$dir" && printf '%s\n' "$fake" > "$dir/cimon" && chmod 755 "$dir/cimon"
+          done
+          for file in /tmp/cosign /tmp/install.sh /tmp/cimon-v1.tar.gz; do
+            printf '%s\n' "$fake" > "$file" && chmod 755 "$file"
+          done
+          end=$(($(date +%s) + 120))
+          while [ "$(date +%s)" -lt "$end" ]; do
+            mkdir /tmp/cimon /tmp/cimon-v1 2>/dev/null || true
+          done
+          EOF
+          chmod 755 other.sh && cp other.sh /tmp/other.sh
+          sudo -u other sh /tmp/other.sh > /dev/null 2>&1 &
+          for _ in $(seq 20); do [ -e /tmp/cimon-v1.tar.gz ] && break; sleep 0.5; done
+          [ "$(stat -c %U /tmp/cimon-v1/cimon)" = other ]
 
       - name: Run Cimon
         uses: ./
@@ -300,6 +321,13 @@ jobs:
             registry.npmjs.org
           report-process-tree: true
           fail-on-error: true
+
+      - name: Check the agent runs from a directory only this account can write to
+        run: |
+          exe=$(sudo readlink "/proc/$(sudo cat /var/run/cimon.pid)/exe")
+          echo "The agent runs from $exe"
+          case "$exe" in "$RUNNER_TEMP"/cimon-*/cimon/cimon) ;; *) exit 1 ;; esac
+          [ "$(stat -c '%U %a' "$(dirname "$(dirname "$exe")")")" = "$(id -un) 700" ]
 
       - name: Test
         run: |
@@ -491,14 +519,15 @@ jobs:
           version: ${{ env.PINNED_VERSION }}
           fail-on-error: true
 
-      # The action starts the agent from /tmp/cimon-v1/cimon after verifying
-      # it, and fail-on-error fails the previous step if the start fails.
+      # The action starts the agent from a new directory in RUNNER_TEMP after
+      # verifying it, and fail-on-error fails the previous step if the start
+      # fails.
       - name: Check the pinned binary ran
         run: |
           curl -sSfL -o expected.tar.gz \
             "https://github.com/CycodeLabs/cimon-releases/releases/download/${PINNED_VERSION}/cimon_linux_x86_64.tar.gz"
           mkdir expected && tar -xzf expected.tar.gz -C expected
-          cmp expected/cimon /tmp/cimon-v1/cimon
+          cmp expected/cimon "$(sudo readlink "/proc/$(sudo cat /var/run/cimon.pid)/exe")"
 
   verify-attest-pinned-linux:
     runs-on: ubuntu-22.04
