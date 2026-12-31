@@ -272,13 +272,15 @@ releases accept these inputs and produce no timestamp.
 
 ## Development
 
-After editing `index.js`, rebuild the bundled distribution:
+After editing `index.js` or the shared code in `../src/common`, rebuild the
+bundle and commit it together with the sources:
 
 ```bash
 cd attest
-npm install
-npm run dist/index.js   # invokes ncc build
+npm ci --ignore-scripts
+npm run all   # removes dist/ and runs ncc build
 ```
 
-The bundled `dist/index.js` is what the action runtime executes; both
-`index.js` and `dist/index.js` must be committed.
+The bundle in `dist/` is what the action runtime executes. A pull request
+check rebuilds it with the same commands and fails when the committed
+`dist/` differs from the rebuild.
