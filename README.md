@@ -185,16 +185,18 @@ When the policy is set to "prevent", any security anomalies matching the profile
 
 Contributions to GitHub Action are welcome. After changes were made to the `src` folder, these changes should be reflected to the `dist` folder through the following build process:
 
-1. Install or update package dependencies:
+1. Install the package dependencies from the lockfile:
     ```
-    npm install
+    npm ci --ignore-scripts
     ```
 2. Compile JavaScript source files into single entrypoint files with [ncc]:
     ```
     npm run all
     ```
 
-The build script will update the actions' entry points code in the [dist](dist) directory, which should be added to the Git repository.
+The build script will update the actions' entry points code in the [dist](dist) directory, which should be added to the Git repository. Changes to `src/common` also go into the bundle of the [attest](attest) action, which is rebuilt the same way from the `attest` directory.
+
+A pull request check rebuilds both bundles with these commands and fails when a committed bundle differs from the rebuild.
 
 [ncc]: https://github.com/vercel/ncc
 
