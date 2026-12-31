@@ -127,6 +127,15 @@ The action honors `GITHUB_API_URL` and `GITHUB_SERVER_URL` (set
 automatically by GHES runners) so build metadata enrichment works
 against your enterprise instance, not public github.com.
 
+The action runs on Node.js 24 (`node24`). A self-hosted runner needs
+GitHub Actions runner v2.327.1 or later, the first version that can run
+`node24` actions.
+
+Workflow artifacts cannot be uploaded on GHES, because the artifact client
+the action uses does not support it. The step logs a warning for each
+report it could not upload and continues. Set `report-artifact: false` to
+skip the uploads; the attestation files are still written to the workspace.
+
 ## Air-gapped / data-residency signing
 
 If your environment cannot submit to the public Sigstore transparency

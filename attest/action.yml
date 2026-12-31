@@ -151,5 +151,5 @@ outputs:
       Empty when the sbom input is not set.
 
 runs:
-  using: node20
+  using: node24
   main: 'dist/index.js'
