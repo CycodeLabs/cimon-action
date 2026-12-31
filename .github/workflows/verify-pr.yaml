@@ -141,7 +141,11 @@ jobs:
           $installs = @(Get-ChildItem -Directory $env:RUNNER_TEMP -Filter 'cimon-*' | Where-Object { Test-Path (Join-Path $_.FullName 'checksums.txt') })
           if ($installs.Count -ne 1) { throw "expected one install directory, found $($installs.Count)" }
           $exe = Join-Path $installs[0].FullName 'cimon\cimon.exe'
-          if (-not (Test-Path (Join-Path $installs[0].FullName 'cosign-windows-amd64.exe'))) { throw 'cosign was not installed to verify the release' }
+          # The signature that was checked stays; cosign and the archive, which
+          # are most of the download, are removed once the release is unpacked.
+          if (-not (Test-Path (Join-Path $installs[0].FullName 'checksums.txt.sig'))) { throw 'the signature of the release was not downloaded' }
+          $large = @(Get-ChildItem -File $installs[0].FullName | Where-Object Length -gt 1MB)
+          if ($large.Count -ne 0) { throw "left in the install directory: $($large.Name -join ', ')" }
           # The archive is unpacked only after its signature and digest check.
           if (-not (Test-Path $exe)) { throw "the release was not unpacked to $exe" }
           & $exe attest --help | Out-Null
@@ -327,7 +331,10 @@ jobs:
           exe=$(sudo readlink "/proc/$(sudo cat /var/run/cimon.pid)/exe")
           echo "The agent runs from $exe"
           case "$exe" in "$RUNNER_TEMP"/cimon-*/cimon/cimon) ;; *) exit 1 ;; esac
-          [ "$(stat -c '%U %a' "$(dirname "$(dirname "$exe")")")" = "$(id -un) 700" ]
+          dir=$(dirname "$(dirname "$exe")")
+          [ "$(stat -c '%U %a' "$dir")" = "$(id -un) 700" ]
+          # cosign and the archive are removed once the release is unpacked.
+          [ -z "$(find "$dir" -maxdepth 1 -type f -size +1M)" ]
 
       - name: Test
         run: |

@@ -161,6 +161,23 @@ describe('installRelease', () => {
         ]);
     });
 
+    it('removes the archive and cosign once the binary is there', async () => {
+        const binary = await installRelease(options());
+        assert.deepEqual(fs.readdirSync(workDir).sort(), [
+            'checksums.txt',
+            'checksums.txt.sig',
+            'cimon',
+            'cimon-cosign.pub',
+        ]);
+        assert.ok(fs.existsSync(binary));
+    });
+
+    it('keeps what it downloaded when a check fails', async () => {
+        await assert.rejects(installRelease(options({ run: async () => 1 })));
+        assert.ok(fs.existsSync(path.join(workDir, ASSET)));
+        assert.ok(!fs.existsSync(path.join(workDir, 'cimon')));
+    });
+
     it('runs cosign with the key as its CT log key, so it needs no network', async () => {
         let env;
         await installRelease(options({

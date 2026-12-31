@@ -45,13 +45,17 @@ async function latestVersion(githubToken) {
 //
 // The agent runs as root when sudo is available, so everything goes into a
 // new directory that only the runner's account can write to. The post step
-// finds the binary there through the release-path state; the runner empties
-// its temp directory when the job ends.
+// finds the binary there through the release-path state, and removes the
+// directory, which the install-dir state names, once the agent has stopped:
+// the runner can't always delete what a job leaves in its temp directory
+// (see src/post/install-dir.js).
 async function downloadRelease(version, { pinned = false } = {}) {
+    const installDir = createInstallDir(process.env.RUNNER_TEMP || os.tmpdir());
+    core.saveState('install-dir', installDir);
     return installRelease({
         tag: version,
         pinned,
-        workDir: createInstallDir(process.env.RUNNER_TEMP || os.tmpdir()),
+        workDir: installDir,
         log: (message) => core.info(message),
         download: downloadBinaryToFile,
         run: (command, args, options = {}) =>

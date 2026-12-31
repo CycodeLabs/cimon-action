@@ -127732,9 +127732,11 @@ __nccwpck_require__.a(__webpack_module__, async (__webpack_handle_async_dependen
 /* harmony import */ var os__WEBPACK_IMPORTED_MODULE_3__ = __nccwpck_require__(22037);
 /* harmony import */ var path__WEBPACK_IMPORTED_MODULE_4__ = __nccwpck_require__(71017);
 /* harmony import */ var _actions_artifact__WEBPACK_IMPORTED_MODULE_5__ = __nccwpck_require__(79450);
-/* harmony import */ var _sbom_summary_js__WEBPACK_IMPORTED_MODULE_8__ = __nccwpck_require__(29021);
-/* harmony import */ var _stop_binary_js__WEBPACK_IMPORTED_MODULE_7__ = __nccwpck_require__(91661);
-/* harmony import */ var _stop_output_js__WEBPACK_IMPORTED_MODULE_6__ = __nccwpck_require__(87806);
+/* harmony import */ var _sbom_summary_js__WEBPACK_IMPORTED_MODULE_9__ = __nccwpck_require__(29021);
+/* harmony import */ var _install_dir_js__WEBPACK_IMPORTED_MODULE_6__ = __nccwpck_require__(64452);
+/* harmony import */ var _stop_binary_js__WEBPACK_IMPORTED_MODULE_8__ = __nccwpck_require__(91661);
+/* harmony import */ var _stop_output_js__WEBPACK_IMPORTED_MODULE_7__ = __nccwpck_require__(87806);
+
 
 
 
@@ -127780,9 +127782,10 @@ async function run(config) {
     // Stop with the same binary the main step started, and never install
     // another release here: see stop-binary.js.
     const savedPath = _actions_core__WEBPACK_IMPORTED_MODULE_0__.getState('release-path');
-    const binary = (0,_stop_binary_js__WEBPACK_IMPORTED_MODULE_7__/* .stopBinary */ .X)(savedPath, fs__WEBPACK_IMPORTED_MODULE_2__.existsSync);
+    const binary = (0,_stop_binary_js__WEBPACK_IMPORTED_MODULE_8__/* .stopBinary */ .X)(savedPath, fs__WEBPACK_IMPORTED_MODULE_2__.existsSync);
     if (binary.skip) {
         _actions_core__WEBPACK_IMPORTED_MODULE_0__.info(binary.skip);
+        removeInstallDir('');
         return;
     }
     const cimonPath = binary.path;
@@ -127798,7 +127801,7 @@ async function run(config) {
     // streams it to a file for the agent-log artifact and keeps in memory
     // only the lines the SBOM parsers read: at debug level the agent can
     // print more than fits in one string (see stop-output.js).
-    const stopOutput = new _stop_output_js__WEBPACK_IMPORTED_MODULE_6__/* .StopOutput */ .v1({
+    const stopOutput = new _stop_output_js__WEBPACK_IMPORTED_MODULE_7__/* .StopOutput */ .v1({
         logRoot: process.env.RUNNER_TEMP || os__WEBPACK_IMPORTED_MODULE_3__.tmpdir(),
     });
     const options = {
@@ -127836,7 +127839,7 @@ async function run(config) {
 
     if (stopOutput.droppedLines > 0) {
         _actions_core__WEBPACK_IMPORTED_MODULE_0__.warning(
-            `Cimon: \`cimon agent stop\` printed ${(0,_stop_output_js__WEBPACK_IMPORTED_MODULE_6__/* .formatBytes */ .td)(stopOutput.totalBytes)}. ` +
+            `Cimon: \`cimon agent stop\` printed ${(0,_stop_output_js__WEBPACK_IMPORTED_MODULE_7__/* .formatBytes */ .td)(stopOutput.totalBytes)}. ` +
                 `${stopOutput.droppedLines} of its SBOM lines (${stopOutput.droppedChars} characters) ` +
                 'did not fit in memory and were left out, so the SBOM summary, ' +
                 'diagnosis and SBOM artifact may be incomplete. ' +
@@ -127848,12 +127851,12 @@ async function run(config) {
 
     // Parse SBOM entries from the stop output (always, for upload and summary).
     const sbomOutput = stopOutput.text;
-    const sbomEntries = (0,_sbom_summary_js__WEBPACK_IMPORTED_MODULE_8__/* .parseSBOMEntries */ .ws)(sbomOutput);
+    const sbomEntries = (0,_sbom_summary_js__WEBPACK_IMPORTED_MODULE_9__/* .parseSBOMEntries */ .ws)(sbomOutput);
     // The Windows agent explains a job without SBOMs, and linker runs it
     // could not follow, in its diagnosis.
-    const diagnosis = (0,_sbom_summary_js__WEBPACK_IMPORTED_MODULE_8__/* .parseSBOMDiagnosis */ .Ny)(sbomOutput);
+    const diagnosis = (0,_sbom_summary_js__WEBPACK_IMPORTED_MODULE_9__/* .parseSBOMDiagnosis */ .Ny)(sbomOutput);
     const sbomEnabled =
-        (0,_sbom_summary_js__WEBPACK_IMPORTED_MODULE_8__/* .isSBOMEnabled */ .iE)(sbomOutput) ||
+        (0,_sbom_summary_js__WEBPACK_IMPORTED_MODULE_9__/* .isSBOMEnabled */ .iE)(sbomOutput) ||
         (diagnosis !== null && !diagnosis.hint.startsWith('SBOM generation is off'));
     if (diagnosis && diagnosis.hint) {
         _actions_core__WEBPACK_IMPORTED_MODULE_0__.warning(`Cimon SBOM: ${diagnosis.hint}`);
@@ -127862,7 +127865,7 @@ async function run(config) {
     // Display SBOM summary in job summary.
     const reportJobSummary = _actions_core__WEBPACK_IMPORTED_MODULE_0__.getBooleanInput('report-job-summary');
     if (reportJobSummary) {
-        await (0,_sbom_summary_js__WEBPACK_IMPORTED_MODULE_8__/* .writeSBOMSummary */ .kq)(_actions_core__WEBPACK_IMPORTED_MODULE_0__, sbomEntries, { sbomEnabled, diagnosis });
+        await (0,_sbom_summary_js__WEBPACK_IMPORTED_MODULE_9__/* .writeSBOMSummary */ .kq)(_actions_core__WEBPACK_IMPORTED_MODULE_0__, sbomEntries, { sbomEnabled, diagnosis });
     }
 
     // Upload SBOM files as artifacts (best-effort, never fails the workflow).
@@ -127885,6 +127888,24 @@ async function run(config) {
 
     if (retval !== 0) {
         throw new Error(`Failed stopping Cimon process: ${retval}`);
+    }
+    // Only once the agent has stopped: it runs from there.
+    removeInstallDir(cimonPath);
+}
+
+// removeInstallDir removes the directory that the main step downloaded cimon
+// into, if it did (see install-dir.js). It never fails the job.
+function removeInstallDir(binaryPath) {
+    const dir = (0,_install_dir_js__WEBPACK_IMPORTED_MODULE_6__/* .installDirToRemove */ .n)(_actions_core__WEBPACK_IMPORTED_MODULE_0__.getState('install-dir'), binaryPath);
+    if (!dir) {
+        return;
+    }
+    try {
+        // On Windows a program that has just ended can still hold its file.
+        fs__WEBPACK_IMPORTED_MODULE_2__.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        _actions_core__WEBPACK_IMPORTED_MODULE_0__.info(`Removed ${dir}`);
+    } catch (error) {
+        _actions_core__WEBPACK_IMPORTED_MODULE_0__.warning(`Cimon: could not remove ${dir}: ${error.message}`);
     }
 }
 
@@ -128032,6 +128053,46 @@ try {
 
 __webpack_handle_async_dependencies__();
 }, 1);
+
+/***/ }),
+
+/***/ 64452:
+/***/ ((__unused_webpack___webpack_module__, __webpack_exports__, __nccwpck_require__) => {
+
+/* harmony export */ __nccwpck_require__.d(__webpack_exports__, {
+/* harmony export */   "n": () => (/* binding */ installDirToRemove)
+/* harmony export */ });
+/* harmony import */ var path__WEBPACK_IMPORTED_MODULE_0__ = __nccwpck_require__(71017);
+
+
+// installDirToRemove decides whether the post step removes the directory
+// that the main step downloaded cimon into, and returns it, or ''.
+//
+// The runner empties its temp directory after a job, as the account its
+// service runs as. A job in a container runs the action as another account,
+// usually root, and the runner then can't delete what that account left
+// there: every run would add a download that stays. The post step still runs
+// as the account that made the directory.
+//
+//   - no install-dir state: the binary came from the release-path input and
+//     is the user's own, or the main step failed before it made a directory;
+//   - a binary that is not inside the directory: the state and the binary
+//     don't belong together, so nothing is removed.
+//
+// binaryPath is '' when the main step did not get as far as a binary.
+function installDirToRemove(installDir, binaryPath) {
+    if (!installDir || !path__WEBPACK_IMPORTED_MODULE_0__.isAbsolute(installDir)) {
+        return '';
+    }
+    if (binaryPath) {
+        const inside = path__WEBPACK_IMPORTED_MODULE_0__.relative(installDir, binaryPath);
+        if (inside === '' || inside.startsWith('..') || path__WEBPACK_IMPORTED_MODULE_0__.isAbsolute(inside)) {
+            return '';
+        }
+    }
+    return installDir;
+}
+
 
 /***/ }),
 
