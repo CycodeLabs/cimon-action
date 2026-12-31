@@ -273,7 +273,9 @@ releases accept these inputs and produce no timestamp.
 ## Development
 
 After editing `index.js` or the shared code in `../src/common`, rebuild the
-bundle and commit it together with the sources:
+bundle and commit it together with the sources. A change to `../src/common`
+also needs the main action's bundle rebuilt, with the same commands from the
+repository root:
 
 ```bash
 cd attest

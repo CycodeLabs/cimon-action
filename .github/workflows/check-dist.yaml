@@ -1,0 +1,105 @@
+name: Check dist
+
+# The actions run bundles that are committed next to their sources: dist for
+# the main action (src) and attest/dist for the attest action
+# (attest/index.js and src/common). This workflow rebuilds each bundle and
+# fails when the committed one differs from the rebuild.
+#
+# It only checks, and pushes nothing. The main branch accepts signed commits
+# only, so whoever changes the sources rebuilds the bundles and commits them
+# under their own signature.
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'dist/**'
+      - 'attest/index.js'
+      - 'attest/package.json'
+      - 'attest/package-lock.json'
+      - 'attest/dist/**'
+      - '.github/workflows/check-dist.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-dist:
+    name: ${{ matrix.dist }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # directory holds the package.json whose "all" script builds dist.
+          - directory: .
+            dist: dist
+          - directory: attest
+            dist: attest/dist
+    env:
+      DIRECTORY: ${{ matrix.directory }}
+      DIST: ${{ matrix.dist }}
+    steps:
+      # On a pull request this checks out the merge of the branch with its
+      # base branch, which is what merging would put on the base branch.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Rebuild the bundle
+        working-directory: ${{ matrix.directory }}
+        run: |
+          # --ignore-scripts keeps the install scripts of dependencies from
+          # running. The bundler does not need them.
+          npm ci --ignore-scripts
+          # "all" removes the dist directory before it builds, so a committed
+          # file that the build no longer writes shows up as deleted.
+          npm run all
+
+      - name: Compare the rebuild with the committed bundle
+        run: |
+          changed=$(git status --porcelain --untracked-files=all -- "$DIST")
+          if [ -z "$changed" ]; then
+            echo "$DIST matches a rebuild of its sources."
+            exit 0
+          fi
+
+          echo "Files in $DIST that differ from the rebuild:"
+          echo "$changed"
+          git diff --stat -- "$DIST"
+
+          rebuild='npm ci --ignore-scripts && npm run all'
+          if [ "$DIRECTORY" != . ]; then
+            rebuild="cd $DIRECTORY && $rebuild"
+          fi
+          echo "::error title=$DIST is out of date::The committed $DIST differs from a rebuild of its sources. Rebuild it with \"$rebuild\" and commit $DIST. On a pull request the rebuild is of the merge with the base branch, so update the branch from its base first if the base changed these files."
+
+          {
+            echo "### $DIST is out of date"
+            echo
+            echo "The committed \`$DIST\` differs from a rebuild of its sources:"
+            echo
+            echo '```text'
+            echo "$changed"
+            echo '```'
+            echo
+            echo 'Rebuild it and commit the result:'
+            echo
+            echo '```bash'
+            echo "$rebuild"
+            echo 'git add dist'
+            echo "git commit -m \"Rebuild $DIST\""
+            echo '```'
+            echo
+            echo 'On a pull request the rebuild is of the merge with the base branch.'
+            echo 'If the rebuild changes nothing on your branch, update the branch'
+            echo 'from its base first, then rebuild.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
