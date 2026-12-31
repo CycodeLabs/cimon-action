@@ -1,6 +1,6 @@
-import core from '@actions/core';
-import exec from '@actions/exec';
-import tc from '@actions/tool-cache';
+import * as core from '@actions/core';
+import * as exec from '@actions/exec';
+import * as tc from '@actions/tool-cache';
 import { DefaultArtifactClient } from '@actions/artifact';
 import * as http from '@actions/http-client';
 import path from 'path';
