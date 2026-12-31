@@ -12,14 +12,14 @@ describe('stopBinary', () => {
     });
 
     it('stops with the binary the main step ran', () => {
-        assert.deepEqual(stopBinary('/tmp/cimon-v1/cimon', () => true), {
-            path: '/tmp/cimon-v1/cimon',
+        assert.deepEqual(stopBinary('/runner/_temp/cimon-a1B2c3/cimon/cimon', () => true), {
+            path: '/runner/_temp/cimon-a1B2c3/cimon/cimon',
         });
     });
 
     it('fails instead of falling back when that binary is gone', () => {
         assert.throws(
-            () => stopBinary('/tmp/cimon-v1/cimon', () => false),
+            () => stopBinary('/runner/_temp/cimon-a1B2c3/cimon/cimon', () => false),
             /no longer exists/
         );
     });

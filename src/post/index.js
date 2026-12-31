@@ -10,6 +10,7 @@ import {
     isSBOMEnabled,
     writeSBOMSummary,
 } from './sbom-summary.js';
+import { installDirToRemove } from './install-dir.js';
 import { stopBinary } from './stop-binary.js';
 import { StopOutput, formatBytes } from './stop-output.js';
 
@@ -51,6 +52,7 @@ async function run(config) {
     const binary = stopBinary(savedPath, fs.existsSync);
     if (binary.skip) {
         core.info(binary.skip);
+        removeInstallDir('');
         return;
     }
     const cimonPath = binary.path;
@@ -153,6 +155,24 @@ async function run(config) {
 
     if (retval !== 0) {
         throw new Error(`Failed stopping Cimon process: ${retval}`);
+    }
+    // Only once the agent has stopped: it runs from there.
+    removeInstallDir(cimonPath);
+}
+
+// removeInstallDir removes the directory that the main step downloaded cimon
+// into, if it did (see install-dir.js). It never fails the job.
+function removeInstallDir(binaryPath) {
+    const dir = installDirToRemove(core.getState('install-dir'), binaryPath);
+    if (!dir) {
+        return;
+    }
+    try {
+        // On Windows a program that has just ended can still hold its file.
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        core.info(`Removed ${dir}`);
+    } catch (error) {
+        core.warning(`Cimon: could not remove ${dir}: ${error.message}`);
     }
 }
 

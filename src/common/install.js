@@ -141,9 +141,19 @@ export function cosignVerifyEnv(keyPath, env = process.env) {
     return { ...env, SIGSTORE_CT_LOG_PUBLIC_KEY_FILE: keyPath };
 }
 
+// createInstallDir creates a new directory under base for one install and
+// returns its path. mkdtemp picks an unused name, fails rather than accept a
+// directory that already exists, and gives access to this account only. A
+// fixed name in a shared directory would let another account on the machine
+// create it first and replace the binary after it is verified.
+export function createInstallDir(base) {
+    return fs.mkdtempSync(path.join(base, 'cimon-'));
+}
+
 // installRelease downloads cimon release `tag` into workDir, verifies it, and
 // returns the path of the extracted binary. Any failed check throws before
-// the archive is extracted.
+// the archive is extracted. The archive and cosign are removed once the
+// binary is there.
 //
 //   download(url, destPath): resolves once the file is written; rejects with
 //     an error carrying httpStatusCode on an HTTP error.
@@ -255,6 +265,16 @@ export async function installRelease({
     }
     if (platform !== 'win32') {
         fs.chmodSync(binary, 0o755);
+    }
+    // The archive and cosign are nearly all of what an install takes, and
+    // nothing reads them again. A runner can't always delete what a job
+    // leaves in its temp directory, so they don't stay until the job ends.
+    for (const used of [assetPath, cosign]) {
+        try {
+            fs.rmSync(used, { force: true });
+        } catch (error) {
+            log(`Could not remove ${used}: ${error.message}`);
+        }
     }
     return binary;
 }
