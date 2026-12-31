@@ -81969,6 +81969,20 @@ function signingArgs(config) {
     return args;
 }
 
+// uploadReport uploads one report file as a workflow artifact. A failed
+// upload is a warning and never fails the step: the attestation itself has
+// already been written. The call is awaited, so a rejection is caught here
+// and does not end the process as an unhandled rejection, which is how every
+// upload fails on GitHub Enterprise Server, where the artifact client is not
+// supported.
+async function uploadReport(client, name, file) {
+    try {
+        await client.uploadArtifact(name, [file], path__WEBPACK_IMPORTED_MODULE_5__.dirname(file));
+    } catch (error) {
+        _actions_core__WEBPACK_IMPORTED_MODULE_0__/* .warning */ .$e(`Uploading ${name} failed (non-fatal): ${error.message}`);
+    }
+}
+
 async function run(config) {
     const release = (0,_src_common_release_js__WEBPACK_IMPORTED_MODULE_8__/* .resolveRelease */ .CM)(
         config.cimon.releasePath,
@@ -82049,18 +82063,16 @@ async function run(config) {
     const randomSuffix = Math.floor(Math.random() * 1000);
 
     if (client) {
-        client.uploadArtifact(
+        await uploadReport(
+            client,
             `provenance-${jobId}-${randomSuffix}`,
-            [config.attest.provenanceOutput],
-            path__WEBPACK_IMPORTED_MODULE_5__.dirname(config.attest.provenanceOutput),
-            { continueOnError: true }
+            config.attest.provenanceOutput
         );
         if (keyBasedSigning(config) || config.attest.keyless) {
-            client.uploadArtifact(
+            await uploadReport(
+                client,
                 `signed-provenance-${jobId}-${randomSuffix}`,
-                [config.attest.signedProvenanceOutput],
-                path__WEBPACK_IMPORTED_MODULE_5__.dirname(config.attest.signedProvenanceOutput),
-                { continueOnError: true }
+                config.attest.signedProvenanceOutput
             );
         }
     }
@@ -82095,11 +82107,10 @@ async function run(config) {
         if (config.attest.signedSbomOutput !== '') {
             _actions_core__WEBPACK_IMPORTED_MODULE_0__/* .setOutput */ .uH('signed-sbom-path', config.attest.signedSbomOutput);
             if (client) {
-                client.uploadArtifact(
+                await uploadReport(
+                    client,
                     `signed-sbom-${jobId}-${randomSuffix}`,
-                    [config.attest.signedSbomOutput],
-                    path__WEBPACK_IMPORTED_MODULE_5__.dirname(config.attest.signedSbomOutput),
-                    { continueOnError: true }
+                    config.attest.signedSbomOutput
                 );
             }
         }

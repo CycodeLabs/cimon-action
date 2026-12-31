@@ -200,6 +200,20 @@ function signingArgs(config) {
     return args;
 }
 
+// uploadReport uploads one report file as a workflow artifact. A failed
+// upload is a warning and never fails the step: the attestation itself has
+// already been written. The call is awaited, so a rejection is caught here
+// and does not end the process as an unhandled rejection, which is how every
+// upload fails on GitHub Enterprise Server, where the artifact client is not
+// supported.
+async function uploadReport(client, name, file) {
+    try {
+        await client.uploadArtifact(name, [file], path.dirname(file));
+    } catch (error) {
+        core.warning(`Uploading ${name} failed (non-fatal): ${error.message}`);
+    }
+}
+
 async function run(config) {
     const release = resolveRelease(
         config.cimon.releasePath,
@@ -280,18 +294,16 @@ async function run(config) {
     const randomSuffix = Math.floor(Math.random() * 1000);
 
     if (client) {
-        client.uploadArtifact(
+        await uploadReport(
+            client,
             `provenance-${jobId}-${randomSuffix}`,
-            [config.attest.provenanceOutput],
-            path.dirname(config.attest.provenanceOutput),
-            { continueOnError: true }
+            config.attest.provenanceOutput
         );
         if (keyBasedSigning(config) || config.attest.keyless) {
-            client.uploadArtifact(
+            await uploadReport(
+                client,
                 `signed-provenance-${jobId}-${randomSuffix}`,
-                [config.attest.signedProvenanceOutput],
-                path.dirname(config.attest.signedProvenanceOutput),
-                { continueOnError: true }
+                config.attest.signedProvenanceOutput
             );
         }
     }
@@ -326,11 +338,10 @@ async function run(config) {
         if (config.attest.signedSbomOutput !== '') {
             core.setOutput('signed-sbom-path', config.attest.signedSbomOutput);
             if (client) {
-                client.uploadArtifact(
+                await uploadReport(
+                    client,
                     `signed-sbom-${jobId}-${randomSuffix}`,
-                    [config.attest.signedSbomOutput],
-                    path.dirname(config.attest.signedSbomOutput),
-                    { continueOnError: true }
+                    config.attest.signedSbomOutput
                 );
             }
         }
