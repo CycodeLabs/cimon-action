@@ -127,6 +127,10 @@ The action honors `GITHUB_API_URL` and `GITHUB_SERVER_URL` (set
 automatically by GHES runners) so build metadata enrichment works
 against your enterprise instance, not public github.com.
 
+The action runs on Node.js 24 (`node24`). A self-hosted runner needs
+GitHub Actions runner v2.327.1 or later, the first version that can run
+`node24` actions.
+
 ## Air-gapped / data-residency signing
 
 If your environment cannot submit to the public Sigstore transparency
